@@ -30,7 +30,7 @@ API
 `PARALLEL_JOBS`
 ---------------
 
-The number of jobs to run at once. Leave blank to auto detect.
+The number of jobs to run at once. Leave blank to auto detect. Only a whole number is used; anything else also means to auto detect.
 
 
 `PARALLEL_JOB_LIST`
@@ -42,7 +42,7 @@ Don't modify this list. It's tracking the PIDs of every job running in the backg
 `PARALLEL_JOB_STATUS_LIST`
 --------------------------
 
-An array containing the list of status codes returned by the backgrounded jobs. This can be reset with `parallel::resetStatusCodes` and is automatically wiped out with `parallel::finish`.
+An array containing the list of status codes returned by the backgrounded jobs. This can be reset with `PARALLEL_JOB_STATUS_LIST=()` and is automatically wiped out with `parallel::finish`.
 
 
 `PARALLEL_OLD_INT_TRAP`
@@ -56,13 +56,13 @@ Do not modify this variable yourself.
 `PARALLEL_WAIT_METHOD`
 ----------------------
 
-The method to use when wating for jobs to finish. `wait -n` is faster but only introduced in Bash 4.
+The method to use when waiting for jobs to finish. `wait -n` is faster but only introduced in Bash 4.3.
 
 
 `parallel::curateJobList()`
 ---------------------------
 
-Checks that all of the backgrounded jobs are still running. If they are not, this will remove them from the list.
+Checks that all of the backgrounded jobs are still running. If they are not, this will remove them from the list and add their status codes to `PARALLEL_JOB_STATUS_LIST`.
 
 Examples
 
@@ -74,23 +74,31 @@ Returns nothing.
 `parallel::finish()`
 --------------------
 
-Wait for all jobs to complete. Resets the status code array. Returns the number of failures. Removes the SIGINT trap that was added in `parallel::run`.
+Wait for all jobs to complete. Resets the status code array. Returns the number of failures. Removes the SIGINT trap that was added in `parallel::run`, putting back the trap that was there before.
 
-* $1 - Destination variable for the status code array, optional.
+* $1 - Destination variable for the status code array, optional. Must be a plain variable name.
 
-Returns the number of failures.
+Examples
+
+    parallel::run true
+    parallel::run false
+    parallel::finish codes
+    echo "$? failures, status codes: ${codes[*]}"
+
+Returns the number of failures, up to 127. Returns 1 without assigning anything when the destination is not a plain variable name.
 
 
 `parallel::intTrap()`
 ---------------------
 
-SIGINT trap handler for parallelized operations.  Stop running jobs and send SIGINT to all children.
+SIGINT trap handler for parallelized operations.  Stop running jobs and send SIGINT to all children. `parallel::run` sets this trap up and saves the previous trap in `PARALLEL_OLD_INT_TRAP`.
 
 Examples
 
-    * PARALLEL_OLD_INT_TRAP=$(trap - SIGINT) PARALLEL_OLD_INT_TRAP=${PARALLEL_OLD_INT_TRAP:--} trap parallel::intTrap SIGINT
+    # This is what parallel::run does.
+    trap parallel::intTrap SIGINT
 
-Returns nothing.  Will resend SIGINT to current process after restoring the previous SIGINT trap.
+Returns nothing.  Restores the previous SIGINT trap, then runs it. When there was no previous trap, resends SIGINT to the current process.
 
 
 `parallel::maxJobs()`
@@ -100,19 +108,19 @@ Determines the number of parallel jobs that should be executed. This is executed
 
 Example:
 
-    PARALLEL_JOBS=$(parallel::getLimt)
+    PARALLEL_JOBS=$(parallel::maxJobs)
 
-Returns nothing.
+Writes the number of jobs to stdout. Returns nothing.
 
 
 `parallel::run()`
 -----------------
 
-Run one or more jobs in subshells in parallel. Output from each job is currently intermingled, but that behavior may change in the future. The number of jobs that should execute at once is controlled by the PARALLEL_JOBS environment variable, which will default to the number of CPU cores detected.
+Run one or more jobs in subshells in parallel. Output from each job is currently intermingled, but that behavior may change in the future. The number of jobs that should execute at once is controlled by the PARALLEL_JOBS variable, which will default to the number of CPU cores detected.
 
 * $@ - Command to run.
 
-All commands execute in a subshell and are unable to affect the parent's environment. SIGINT is caught and is sent to all executing commands. This helps Control-C abort everything as it should. The status code of the command is lost. This trap is removed when you use `parallel::finish`.
+All commands execute in a subshell and are unable to affect the parent's environment. The arguments are passed as-is and are never evaluated as code, so `parallel::run myFunction "$untrusted"` is safe. Standard input for the job is `/dev/null`. SIGINT is caught and is sent to all executing commands. This helps Control-C abort everything as it should. The status code of the command is collected by `parallel::finish`. This trap is removed when you use `parallel::finish`.
 
 If you intend to trap SIGINT, please set that trap up before you call `parallel::run` and only change it again after `parallel::finish`.
 
@@ -131,7 +139,7 @@ Examples
      # Run a job. This executes in the background.
      parallel::run sleepABit 5
 
-     # Run a third job. This stalls until any previous jobs finishes.
+     # Run a second job. This stalls until any previous jobs finishes.
      parallel::run sleepABit 3
 
      # Wait for all jobs to be complete
