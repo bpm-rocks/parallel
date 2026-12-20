@@ -1,0 +1,178 @@
+#!/usr/bin/env bash
+
+# bpm is found on PATH at runtime, so ShellCheck can not follow it.
+# shellcheck disable=SC1091
+. bpm
+bpm::include unittest
+unittest::run
+
+unittest::setup() {
+    . ./helpers
+}
+
+unittest::teardown() {
+    cleanUp
+}
+
+# Writes each argument on its own line, with a marker at the end so empty
+# arguments and trailing newlines are visible.
+writeArgs() {
+    local dest
+
+    dest=$1
+    shift
+    printf '[%s]\n' "$@" > "$dest"
+}
+
+# Tries to change a variable in the parent shell.
+setValue() {
+    value=changed
+}
+
+# Records how many jobs are running at once. Every job holds a marker file
+# while it runs, so the number of marker files is never more than the number
+# of jobs that are running.
+countRunning() {
+    local count
+
+    : > "$TEST_DIR/running.$1"
+    count=$(find "$TEST_DIR" -name 'running.*' | wc -l)
+    echo "$((count + 0))" >> "$TEST_DIR/counts"
+    sleep 0.2
+    rm "$TEST_DIR/running.$1"
+}
+
+# Writes start and end lines to a log.
+logStartEnd() {
+    echo "start $1" >> "$TEST_DIR/log"
+    sleep 0.1
+    echo "end $1" >> "$TEST_DIR/log"
+}
+
+unittest::case::runs-a-command() {
+    startJob touch "$TEST_DIR/ran" || return 1
+    parallel::finish || return 1
+    [[ -f "$TEST_DIR/ran" ]]
+}
+
+unittest::case::runs-a-function() {
+    startJob writeArgs "$TEST_DIR/args" one || return 1
+    parallel::finish || return 1
+    [[ "$(cat "$TEST_DIR/args")" == "[one]" ]]
+}
+
+unittest::case::runs-in-the-background() {
+    startJob blockUntil "$TEST_DIR/started" "$TEST_DIR/release" || return 1
+
+    # parallel::run returned while the job is still waiting.
+    waitForFile "$TEST_DIR/started" || return 1
+    [[ "${#PARALLEL_JOB_LIST[@]}" -eq 1 ]] || return 1
+    : > "$TEST_DIR/release"
+    parallel::finish
+}
+
+unittest::case::arguments-stay-literal() {
+    local expected
+
+    # These must reach the job exactly as given and never run as code.
+    # shellcheck disable=SC2016
+    startJob writeArgs "$TEST_DIR/args" "two words" "semi;colon" '$(touch "$TEST_DIR/pwned")' '`touch "$TEST_DIR/pwned"`' '*' "" $'new\nline' "it's \"quoted\"" '$HOME' || return 1
+    parallel::finish || return 1
+    # shellcheck disable=SC2016
+    expected=$(printf '[%s]\n' "two words" "semi;colon" '$(touch "$TEST_DIR/pwned")' '`touch "$TEST_DIR/pwned"`' '*' "" $'new\nline' "it's \"quoted\"" '$HOME')
+    [[ ! -e "$TEST_DIR/pwned" ]] || return 1
+    [[ "$(cat "$TEST_DIR/args")" == "$expected" ]]
+}
+
+unittest::case::command-is-not-reparsed() {
+    # A single argument with a space is a command name, not a command line.
+    startJob "touch $TEST_DIR/pwned" || return 1
+    parallel::finish && return 1
+    [[ ! -e "$TEST_DIR/pwned" ]]
+}
+
+unittest::case::does-not-change-parent-variables() {
+    value=original
+    startJob setValue || return 1
+    parallel::finish || return 1
+    [[ "$value" == original ]]
+}
+
+unittest::case::stdin-is-dev-null() {
+    startJob cat > "$TEST_DIR/stdin" <<< "data" || return 1
+    parallel::finish || return 1
+    [[ ! -s "$TEST_DIR/stdin" ]]
+}
+
+unittest::case::respects-the-job-limit() {
+    local count n
+
+    PARALLEL_JOBS=2
+
+    for n in 1 2 3 4 5 6; do
+        startJob countRunning "$n" || return 1
+    done
+
+    parallel::finish || return 1
+    [[ "$(wc -l < "$TEST_DIR/counts")" -eq 6 ]] || return 1
+
+    while read -r count; do
+        [[ "$count" -le 2 ]] || return 1
+    done < "$TEST_DIR/counts"
+}
+
+unittest::case::runs-jobs-at-the-same-time() {
+    PARALLEL_JOBS=2
+
+    # Each job waits for the other one to start, so this only passes when
+    # both run at once.
+    startJob blockUntil "$TEST_DIR/a" "$TEST_DIR/b" || return 1
+    startJob blockUntil "$TEST_DIR/b" "$TEST_DIR/a" || return 1
+    parallel::finish
+}
+
+unittest::case::limit-of-one-runs-jobs-in-order() {
+    PARALLEL_JOBS=1
+    startJob logStartEnd 1 || return 1
+    startJob logStartEnd 2 || return 1
+    startJob logStartEnd 3 || return 1
+    parallel::finish || return 1
+    [[ "$(cat "$TEST_DIR/log")" == "$(printf '%s\n' "start 1" "end 1" "start 2" "end 2" "start 3" "end 3")" ]]
+}
+
+unittest::case::blank-limit-uses-max-jobs() {
+    PARALLEL_JOBS=
+    startJob true || return 1
+    parallel::finish || return 1
+    [[ "$PARALLEL_JOBS" == "$(parallel::maxJobs)" ]]
+}
+
+unittest::case::zero-limit-uses-max-jobs() {
+    PARALLEL_JOBS=0
+    startJob true || return 1
+    parallel::finish || return 1
+    [[ "$PARALLEL_JOBS" == "$(parallel::maxJobs)" ]]
+}
+
+unittest::case::limit-is-never-evaluated() {
+    # shellcheck disable=SC2016
+    PARALLEL_JOBS='x[$(touch "$TEST_DIR/pwned")]'
+    startJob true || return 1
+    parallel::finish || return 1
+    [[ ! -e "$TEST_DIR/pwned" ]] || return 1
+    [[ "$PARALLEL_JOBS" == "$(parallel::maxJobs)" ]]
+}
+
+unittest::case::limit-with-leading-zero() {
+    PARALLEL_JOBS=08
+    startJob true || return 1
+    parallel::finish || return 1
+    [[ "$PARALLEL_JOBS" == 8 ]]
+}
+
+unittest::case::installs-the-sigint-trap() {
+    skipWithoutSigintTrap && return 0
+    startJob true || return 1
+    [[ "$(trap -p SIGINT)" == "trap -- 'parallel::intTrap' SIGINT" ]] || return 1
+    parallel::finish
+}

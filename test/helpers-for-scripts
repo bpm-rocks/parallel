@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Functions for the scripts that int-trap.test runs in a new shell. Expects
+# $TEST_DIR to be set.
+
+# The helpers are loaded from a path ShellCheck can not follow.
+# shellcheck disable=SC1091
+. ./wait-functions
+
+# Job that reads from a FIFO nobody writes to. SIGINT should stop it. Gives
+# up after 20 seconds and writes a "finished" file.
+readFifo() {
+    : > "$TEST_DIR/started"
+    read -r -t 20 _ <> "$TEST_DIR/fifo"
+    : > "$TEST_DIR/finished"
+}
+
+# Job that records when it gets SIGINT. Gives up after 10 seconds.
+#
+# $1 - Job number.
+recordSigint() {
+    local tries
+
+    trap ': > "$TEST_DIR/got.$1"; exit 0' SIGINT
+    : > "$TEST_DIR/ready.$1"
+    tries=100
+
+    while [[ "$tries" -gt 0 ]]; do
+        sleep 0.1
+        tries=$((tries - 1))
+    done
+}

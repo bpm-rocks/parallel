@@ -1,0 +1,107 @@
+#!/usr/bin/env bash
+# Shared set up for the tests. This is sourced from unittest::setup, so it
+# only uses plain assignments: "declare" would make local variables that
+# disappear when unittest::setup returns.
+
+# The library is loaded from a path ShellCheck can not follow.
+# shellcheck disable=SC1091
+. ../libparallel
+
+# The helpers are loaded from a path ShellCheck can not follow.
+# shellcheck disable=SC1091
+. ./wait-functions
+
+# Each test gets its own directory for marker files and results.
+TEST_DIR=$(mktemp -d "${TMPDIR:-/tmp}/parallel-test.XXXXXX")
+
+# Runs parallel::run and records the PID of the new job, so cleanUp can stop
+# it when a test fails before the job ends.
+#
+# $@ - Command to run.
+startJob() {
+    parallel::run "$@"
+    echo "${PARALLEL_JOB_LIST[${#PARALLEL_JOB_LIST[@]}-1]}" >> "$TEST_DIR/pids"
+}
+
+# Job used by several tests. Writes a marker file, then waits for a release
+# file, giving up after 10 seconds so it can never run forever.
+#
+# $1 - Marker file to create.
+# $2 - Release file to wait for.
+#
+# Returns 1 when the release file never showed up.
+blockUntil() {
+    : > "$1"
+    waitForFile "$2"
+}
+
+# Runs a script with "bash" where SIGINT has its default action. The tests
+# themselves run as background jobs, which ignore SIGINT, and a new shell
+# can not trap a signal that was ignored when it started.
+#
+# $@ - Arguments for bash.
+bashWithSigint() {
+    (
+        trap - SIGINT
+        exec bash "$@"
+    )
+}
+
+# Checks whether bashWithSigint can give a new shell a working SIGINT trap.
+# Old versions of Bash can not restore SIGINT inside a background job.
+#
+# Returns 0 when it can.
+canTrapSigint() {
+    local result
+
+    result=0
+
+    # The single quotes are intentional: the child shell expands $$.
+    # shellcheck disable=SC2016
+    bashWithSigint -c 'trap "exit 7" SIGINT; kill -SIGINT $$; sleep 1; exit 0' || result=$?
+
+    [[ "$result" -eq 7 ]]
+}
+
+# Checks whether the current shell can set a SIGINT trap. Old versions of
+# Bash ignore "trap" for SIGINT inside a background job, which is where the
+# tests run.
+#
+# Returns 0 when it can.
+canSetSigintTrap() {
+    local result
+
+    # Bash 3.2 to 4.2 keep SIGINT ignored, showing either no trap or
+    # "trap -- '' SIGINT".
+    trap : SIGINT
+    result=$(trap -p SIGINT)
+    trap - SIGINT
+    [[ "$result" == "trap -- ':' SIGINT" ]]
+}
+
+# Skips a test, with a message, when the current shell can not set a SIGINT
+# trap.
+#
+# Returns 0 when the test should be skipped.
+skipWithoutSigintTrap() {
+    if canSetSigintTrap; then
+        return 1
+    fi
+
+    echo "Skipping $UNITTEST_FUNCTION: SIGINT can not be trapped in a background job with Bash $BASH_VERSION" >&2
+}
+
+# Stops any job a test left behind and removes the test directory.
+cleanUp() {
+    local pid
+
+    if [[ -f "$TEST_DIR/pids" ]]; then
+        while read -r pid; do
+            kill -TERM "$pid" > /dev/null 2>&1 || :
+        done < "$TEST_DIR/pids"
+    fi
+
+    rm -rf "$TEST_DIR"
+}
+
+[[ -d "$TEST_DIR" ]]
