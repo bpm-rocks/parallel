@@ -2,7 +2,10 @@
 # Testing if "wait -n" works and if it changes with the version of Bash or
 # with different settings.
 
+# bpm and the library are sourced from paths ShellCheck can not follow.
+# shellcheck disable=SC1091
 . bpm
+# shellcheck disable=SC1091
 . ../libparallel
 
 # echo "Without strict mode"

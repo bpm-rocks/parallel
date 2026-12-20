@@ -3,7 +3,7 @@ BPM Library: Parallel
 
 Run a bunch of stuff at once. Keep queueing jobs until you have all of the work done, then wait for everything to finish. Can determine number of failures and get the status codes.
 
-The library adds functions to a Bash environment so your shell scripts can leverage this extra functionality. You include it with [BPM](http://bpm.sh).
+The library adds functions to a Bash environment so your shell scripts can leverage this extra functionality. You include it with [BPM](https://github.com/bpm-rocks/bpm).
 
 
 Installation
