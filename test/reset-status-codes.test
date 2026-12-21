@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+
+# bpm is found on PATH at runtime, so ShellCheck can not follow it.
+# shellcheck disable=SC1091
+. bpm
+bpm::include unittest
+unittest::run
+
+unittest::setup() {
+    . ./helpers
+}
+
+unittest::teardown() {
+    cleanUp
+}
+
+unittest::case::clears-the-status-codes() {
+    PARALLEL_JOB_STATUS_LIST=(0 1 2)
+    parallel::resetStatusCodes || return 1
+    [[ "${#PARALLEL_JOB_STATUS_LIST[@]}" -eq 0 ]]
+}
+
+unittest::case::works-when-already-empty() {
+    PARALLEL_JOB_STATUS_LIST=()
+    parallel::resetStatusCodes || return 1
+    [[ "${#PARALLEL_JOB_STATUS_LIST[@]}" -eq 0 ]]
+}
+
+unittest::case::earlier-failures-are-not-counted() {
+    local codes
+
+    startJob false || return 1
+    while [[ "${#PARALLEL_JOB_LIST[@]}" -gt 0 ]]; do
+        parallel::wait
+    done
+    parallel::resetStatusCodes || return 1
+    startJob true || return 1
+    parallel::finish codes || return 1
+    [[ "${codes[*]}" == 0 ]]
+}
+
+unittest::case::finish-uses-reset-status-codes() {
+    local called=false
+
+    # Wrap the function to see that finish calls it. The wrapper is only
+    # called indirectly, from parallel::finish.
+    eval "orig_$(declare -f parallel::resetStatusCodes)"
+    # shellcheck disable=SC2329
+    parallel::resetStatusCodes() {
+        called=true
+        orig_parallel::resetStatusCodes
+    }
+    startJob true || return 1
+    parallel::finish || return 1
+    [[ "$called" == true ]] || return 1
+    [[ "${#PARALLEL_JOB_STATUS_LIST[@]}" -eq 0 ]]
+}

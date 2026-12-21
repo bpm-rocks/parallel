@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 
+# bpm and the library are sourced from paths ShellCheck can not follow.
+# shellcheck disable=SC1091
 . bpm
+# shellcheck disable=SC1091
 . ../libparallel
 
 randomDelay() {
@@ -13,6 +16,8 @@ randomDelay() {
 }
 
 echo "$(date -Ins) Limiting to 3 jobs at once"
+# The library reads this; ShellCheck can not see that.
+# shellcheck disable=SC2034
 PARALLEL_JOBS=3
 
 for label in one two three four five six seven eight nine ten; do

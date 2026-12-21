@@ -1,0 +1,79 @@
+#!/usr/bin/env bash
+
+# bpm is found on PATH at runtime, so ShellCheck can not follow it.
+# shellcheck disable=SC1091
+. bpm
+bpm::include unittest
+unittest::run
+
+unittest::setup() {
+    . ./helpers
+}
+
+unittest::teardown() {
+    cleanUp
+}
+
+unittest::case::removes-finished-jobs-and-records-status() {
+    local pid
+
+    startJob sh -c 'exit 4' || return 1
+    pid=${PARALLEL_JOB_LIST[0]}
+    waitForExit "$pid" || return 1
+    parallel::curateJobList || return 1
+    [[ "${#PARALLEL_JOB_LIST[@]}" -eq 0 ]] || return 1
+    [[ "${PARALLEL_JOB_STATUS_LIST[*]}" == 4 ]]
+}
+
+unittest::case::keeps-running-jobs() {
+    local pid
+
+    # The library reads this; ShellCheck can not see that.
+    # shellcheck disable=SC2034
+    PARALLEL_JOBS=5
+    startJob blockUntil "$TEST_DIR/started" "$TEST_DIR/release" || return 1
+    pid=${PARALLEL_JOB_LIST[0]}
+    startJob true || return 1
+    waitForExit "${PARALLEL_JOB_LIST[1]}" || return 1
+    parallel::curateJobList || return 1
+    [[ "${PARALLEL_JOB_LIST[*]}" == "$pid" ]] || return 1
+    [[ "${PARALLEL_JOB_STATUS_LIST[*]}" == 0 ]] || return 1
+    : > "$TEST_DIR/release"
+    parallel::finish
+}
+
+unittest::case::no-jobs() {
+    parallel::curateJobList || return 1
+    [[ "${#PARALLEL_JOB_LIST[@]}" -eq 0 ]]
+}
+
+unittest::case::keeps-errexit-on() {
+    startJob false || return 1
+    waitForExit "${PARALLEL_JOB_LIST[0]}" || return 1
+    set -eE
+    parallel::curateJobList
+    [[ "$-" == *e* && "$-" == *E* ]]
+}
+
+unittest::case::keeps-errexit-off() {
+    startJob false || return 1
+    waitForExit "${PARALLEL_JOB_LIST[0]}" || return 1
+    set +eE
+    parallel::curateJobList
+    [[ "$-" != *e* && "$-" != *E* ]]
+}
+
+unittest::case::works-in-bash-c() {
+    local output
+
+    # "bash -c" puts "c" in $-, which "set" does not accept.
+    output=$(bash -c '. bpm; . ../libparallel; parallel::run true; parallel::run false; parallel::finish; echo "result $?"' 2>&1) || return 1
+    [[ "$output" == "result 1" ]]
+}
+
+unittest::case::works-in-bash-c-with-errexit() {
+    local output
+
+    output=$(bash -ec '. bpm; . ../libparallel; parallel::run true; parallel::finish; echo "result $?"' 2>&1) || return 1
+    [[ "$output" == "result 0" ]]
+}

@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+
+# bpm is found on PATH at runtime, so ShellCheck can not follow it.
+# shellcheck disable=SC1091
+. bpm
+bpm::include unittest
+unittest::run
+
+unittest::setup() {
+    . ./helpers
+}
+
+unittest::teardown() {
+    cleanUp
+}
+
+# Checks the value is a whole number of at least 1.
+isPositive() {
+    [[ -n "$1" && "$1" != *[!0-9]* && "$1" != 0* ]]
+}
+
+unittest::case::prints-a-positive-number() {
+    local result
+
+    result=$(parallel::maxJobs) || return 1
+    isPositive "$result"
+}
+
+unittest::case::at-least-one-when-no-processors-are-found() {
+    local result
+
+    # Mocks for both ways of finding the processor count. "grep -c" prints
+    # 0 and fails when nothing matches. The library calls them, which
+    # ShellCheck can not see.
+    # shellcheck disable=SC2329
+    grep() {
+        echo 0
+        return 1
+    }
+
+    # shellcheck disable=SC2329
+    sysctl() {
+        echo "sysctl: unknown oid 'hw.ncpu'" >&2
+        return 1
+    }
+
+    result=$(parallel::maxJobs 2>&1) || return 1
+    [[ "$result" == 1 ]]
+}
+
+unittest::case::uses-the-processor-count() {
+    local result
+
+    # The library calls these mocks, which ShellCheck can not see.
+    if [[ -f /proc/cpuinfo ]]; then
+        # shellcheck disable=SC2329
+        grep() {
+            echo 3
+        }
+    else
+        # shellcheck disable=SC2329
+        sysctl() {
+            echo 3
+        }
+    fi
+
+    result=$(parallel::maxJobs) || return 1
+    [[ "$result" == 3 ]]
+}

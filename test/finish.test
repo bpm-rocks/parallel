@@ -1,0 +1,188 @@
+#!/usr/bin/env bash
+
+# bpm is found on PATH at runtime, so ShellCheck can not follow it.
+# shellcheck disable=SC1091
+. bpm
+bpm::include unittest
+unittest::run
+
+unittest::setup() {
+    . ./helpers
+}
+
+unittest::teardown() {
+    cleanUp
+}
+
+# Waits a moment, then writes a file.
+slowTouch() {
+    sleep 0.2
+    : > "$1"
+}
+
+unittest::case::waits-for-every-job() {
+    startJob slowTouch "$TEST_DIR/1" || return 1
+    startJob slowTouch "$TEST_DIR/2" || return 1
+    startJob slowTouch "$TEST_DIR/3" || return 1
+    parallel::finish || return 1
+    [[ "${#PARALLEL_JOB_LIST[@]}" -eq 0 ]] || return 1
+    [[ -f "$TEST_DIR/1" && -f "$TEST_DIR/2" && -f "$TEST_DIR/3" ]]
+}
+
+unittest::case::no-jobs() {
+    parallel::finish
+}
+
+unittest::case::returns-zero-when-jobs-succeed() {
+    startJob true || return 1
+    startJob true || return 1
+    parallel::finish
+}
+
+unittest::case::returns-the-number-of-failures() {
+    local result
+
+    startJob true || return 1
+    startJob false || return 1
+    startJob sh -c 'exit 3' || return 1
+    startJob sh -c 'exit 0' || return 1
+    result=0
+    parallel::finish || result=$?
+    [[ "$result" -eq 2 ]]
+}
+
+unittest::case::assigns-the-status-codes() {
+    local codes result
+
+    # One job at a time, so the codes are in the order the jobs ran.
+    PARALLEL_JOBS=1
+    startJob true || return 1
+    startJob false || return 1
+    startJob sh -c 'exit 3' || return 1
+    result=0
+    parallel::finish codes || result=$?
+    [[ "$result" -eq 2 ]] || return 1
+    [[ "${#codes[@]}" -eq 3 ]] || return 1
+    [[ "${codes[*]}" == "0 1 3" ]]
+}
+
+unittest::case::assigns-an-empty-array() {
+    local codes
+
+    codes=(old)
+    parallel::finish codes || return 1
+    [[ "${#codes[@]}" -eq 0 ]]
+}
+
+unittest::case::caps-failures-at-127() {
+    local n result
+
+    # Bash before 4.4 only remembers the status of about 60 finished jobs
+    # that were not waited for yet, so keep the limit lower than that.
+    # shellcheck disable=SC2034
+    PARALLEL_JOBS=20
+    n=0
+
+    while [[ "$n" -lt 130 ]]; do
+        parallel::run false || return 1
+        n=$((n + 1))
+    done
+
+    result=0
+    parallel::finish || result=$?
+    [[ "$result" -eq 127 ]]
+}
+
+unittest::case::resets-the-status-codes() {
+    local codes result
+
+    startJob false || return 1
+    result=0
+    parallel::finish || result=$?
+    [[ "$result" -eq 1 ]] || return 1
+    [[ "${#PARALLEL_JOB_STATUS_LIST[@]}" -eq 0 ]] || return 1
+
+    # The failure from the first batch is not counted again.
+    startJob true || return 1
+    parallel::finish codes || return 1
+    [[ "${codes[*]}" == 0 ]]
+}
+
+unittest::case::destination-named-failures() {
+    local failures result
+
+    startJob sh -c 'exit 5' || return 1
+    result=0
+    parallel::finish failures || result=$?
+    [[ "$result" -eq 1 ]] || return 1
+    [[ "${failures[*]}" == 5 ]]
+}
+
+unittest::case::destination-named-code() {
+    local code result
+
+    startJob sh -c 'exit 5' || return 1
+    result=0
+    parallel::finish code || result=$?
+    [[ "$result" -eq 1 ]] || return 1
+    [[ "${code[*]}" == 5 ]]
+}
+
+unittest::case::rejects-invalid-destination() {
+    local result
+
+    startJob true || return 1
+    result=0
+    # shellcheck disable=SC2016
+    parallel::finish 'x[$(touch "$TEST_DIR/pwned")]' || result=$?
+    [[ "$result" -eq 1 ]] || return 1
+    [[ ! -e "$TEST_DIR/pwned" ]] || return 1
+
+    # The jobs were still waited for.
+    [[ "${#PARALLEL_JOB_LIST[@]}" -eq 0 ]]
+}
+
+unittest::case::restores-the-previous-sigint-trap() {
+    skipWithoutSigintTrap && return 0
+    trap 'echo "it'\''s the old trap"' SIGINT
+    startJob true || return 1
+    [[ "$(trap -p SIGINT)" == "trap -- 'parallel::intTrap' SIGINT" ]] || return 1
+    parallel::finish || return 1
+    [[ "$(trap -p SIGINT)" == "trap -- 'echo \"it'\\''s the old trap\"' SIGINT" ]]
+}
+
+unittest::case::removes-the-sigint-trap() {
+    skipWithoutSigintTrap && return 0
+    trap - SIGINT
+    startJob true || return 1
+    parallel::finish || return 1
+    [[ -z "$(trap -p SIGINT)" ]]
+}
+
+unittest::case::installs-the-trap-again-after-finish() {
+    skipWithoutSigintTrap && return 0
+    trap 'echo old' SIGINT
+    startJob true || return 1
+    parallel::finish || return 1
+    startJob true || return 1
+    [[ "$(trap -p SIGINT)" == "trap -- 'parallel::intTrap' SIGINT" ]] || return 1
+    parallel::finish || return 1
+    [[ "$(trap -p SIGINT)" == "trap -- 'echo old' SIGINT" ]]
+}
+
+unittest::case::leaves-a-replaced-trap-alone() {
+    skipWithoutSigintTrap && return 0
+    startJob true || return 1
+    trap 'echo mine' SIGINT
+    parallel::finish || return 1
+    [[ "$(trap -p SIGINT)" == "trap -- 'echo mine' SIGINT" ]]
+}
+
+unittest::case::works-without-the-caller-loading-assign() {
+    local output
+
+    # A new shell that only loads bpm and this library.
+    # shellcheck disable=SC2016
+    output=$(bash -c '. bpm; . ../libparallel; parallel::run false; parallel::finish codes; echo "$? ${codes[*]}"' 2>&1) || return 1
+    [[ "$output" == "1 1" ]]
+}

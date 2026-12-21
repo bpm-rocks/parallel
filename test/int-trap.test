@@ -1,0 +1,123 @@
+#!/usr/bin/env bash
+
+# bpm is found on PATH at runtime, so ShellCheck can not follow it.
+# shellcheck disable=SC1091
+. bpm
+bpm::include unittest
+unittest::run
+
+unittest::setup() {
+    . ./helpers
+}
+
+unittest::teardown() {
+    cleanUp
+}
+
+# Writes a script that starts a job, waits for it to start and then
+# sends SIGINT to itself, like Control-C would. The job waits on a FIFO with
+# the "read" builtin, which SIGINT interrupts right away. The job's PID goes
+# into the pids file so teardown can stop it.
+#
+# $1 - Code to run before parallel::run, such as setting a trap.
+writeScript() {
+    mkfifo "$TEST_DIR/fifo" || return 1
+    cat > "$TEST_DIR/script" <<SCRIPT
+. bpm
+. ../libparallel
+TEST_DIR='$TEST_DIR'
+. ./helpers-for-scripts
+$1
+parallel::run readFifo
+echo "\${PARALLEL_JOB_LIST[0]}" >> "\$TEST_DIR/pids"
+echo "\${PARALLEL_JOB_LIST[0]}" > "\$TEST_DIR/job-pid"
+waitForFile "\$TEST_DIR/started" || exit 2
+kill -SIGINT \$\$
+sleep 5
+exit 3
+SCRIPT
+}
+
+# Runs the script. Prints the exit status.
+runScript() {
+    local result
+
+    result=0
+    bashWithSigint "$TEST_DIR/script" || result=$?
+    echo "$result"
+}
+
+# Skips a test when this version of Bash can not give a new shell a working
+# SIGINT trap from inside a test.
+skipWithoutSigint() {
+    if ! canTrapSigint; then
+        echo "Skipping $UNITTEST_FUNCTION: SIGINT can not be restored in a background job with Bash $BASH_VERSION" >&2
+
+        return 0
+    fi
+
+    return 1
+}
+
+unittest::case::stops-jobs-and-calls-the-old-trap() {
+    local result
+
+    skipWithoutSigint && return 0
+    writeScript "trap 'echo old > \"\$TEST_DIR/old\"; exit 7' SIGINT" || return 1
+    result=$(runScript)
+    [[ "$result" -eq 7 ]] || return 1
+    [[ "$(cat "$TEST_DIR/old")" == old ]] || return 1
+
+    # The job was stopped and did not finish reading.
+    waitForExit "$(cat "$TEST_DIR/job-pid")" || return 1
+    [[ ! -e "$TEST_DIR/finished" ]]
+}
+
+unittest::case::stops-jobs-without-an-old-trap() {
+    local result
+
+    skipWithoutSigint && return 0
+    writeScript "" || return 1
+    result=$(runScript)
+
+    # Killed by SIGINT: 128 + 2.
+    [[ "$result" -eq 130 ]] || return 1
+    waitForExit "$(cat "$TEST_DIR/job-pid")" || return 1
+    [[ ! -e "$TEST_DIR/finished" ]]
+}
+
+unittest::case::sends-sigint-to-every-job() {
+    local pid result
+
+    skipWithoutSigint && return 0
+
+    # Calls parallel::intTrap directly with three jobs that trap SIGINT and
+    # one that already ended, which "kill" fails for. That must not stop
+    # the script, even with "set -e".
+    cat > "$TEST_DIR/script" <<SCRIPT
+set -e
+. bpm
+. ../libparallel
+TEST_DIR='$TEST_DIR'
+. ./helpers-for-scripts
+trap 'exit 9' SIGINT
+PARALLEL_JOBS=4
+parallel::run true
+waitForExit "\${PARALLEL_JOB_LIST[0]}" || exit 2
+parallel::run recordSigint 1
+parallel::run recordSigint 2
+parallel::run recordSigint 3
+printf '%s\n' "\${PARALLEL_JOB_LIST[@]}" >> "\$TEST_DIR/pids"
+waitForFile "\$TEST_DIR/ready.1" && waitForFile "\$TEST_DIR/ready.2" && waitForFile "\$TEST_DIR/ready.3" || exit 2
+parallel::intTrap
+sleep 5
+exit 3
+SCRIPT
+    result=0
+    bashWithSigint "$TEST_DIR/script" || result=$?
+    [[ "$result" -eq 9 ]] || return 1
+
+    for pid in 1 2 3; do
+        waitForFile "$TEST_DIR/got.$pid" || return 1
+    done
+}

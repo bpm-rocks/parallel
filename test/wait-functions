@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# Polling functions shared by the tests and the scripts that int-trap.test
+# runs in a new shell. Every wait has an upper limit so a broken test can
+# not hang.
+
+# Waits for a file to exist. Polls every tenth of a second.
+#
+# $1 - File name.
+# $2 - Maximum number of polls, defaults to 100 (10 seconds).
+#
+# Returns 1 when the file does not show up in time.
+waitForFile() {
+    local tries
+
+    tries=${2:-100}
+
+    while [[ ! -e "$1" ]]; do
+        tries=$((tries - 1))
+
+        if [[ "$tries" -lt 0 ]]; then
+            return 1
+        fi
+
+        sleep 0.1
+    done
+}
+
+# Waits for a process to end. Polls every tenth of a second, for up to 10
+# seconds.
+#
+# $1 - PID.
+#
+# Returns 1 when the process is still running.
+waitForExit() {
+    local tries
+
+    tries=100
+
+    while kill -0 "$1" > /dev/null 2>&1; do
+        tries=$((tries - 1))
+
+        if [[ "$tries" -lt 0 ]]; then
+            return 1
+        fi
+
+        sleep 0.1
+    done
+}

@@ -1,0 +1,76 @@
+#!/usr/bin/env bash
+
+# bpm is found on PATH at runtime, so ShellCheck can not follow it.
+# shellcheck disable=SC1091
+. bpm
+bpm::include unittest
+unittest::run
+
+unittest::setup() {
+    . ./helpers
+}
+
+unittest::teardown() {
+    cleanUp
+}
+
+# Starts a job that ends right away and one that waits for a release file,
+# then checks parallel::wait returns once the first one is done.
+waitsForOneJob() {
+    # The library reads this; ShellCheck can not see that.
+    # shellcheck disable=SC2034
+    PARALLEL_JOBS=5
+    startJob blockUntil "$TEST_DIR/started" "$TEST_DIR/release" || return 1
+    startJob true || return 1
+    parallel::wait || return 1
+    [[ "${#PARALLEL_JOB_LIST[@]}" -eq 1 ]] || return 1
+    [[ "${PARALLEL_JOB_STATUS_LIST[*]}" == 0 ]] || return 1
+    : > "$TEST_DIR/release"
+    parallel::finish
+}
+
+unittest::case::waits-for-one-job() {
+    waitsForOneJob
+}
+
+unittest::case::waits-for-one-job-with-sleep() {
+    # The method used on Bash older than 4.3.
+    PARALLEL_WAIT_METHOD="sleep"
+    waitsForOneJob
+}
+
+unittest::case::waits-for-one-job-with-wait() {
+    if [[ "${BASH_VERSINFO[0]}" -lt 4 ]] || [[ "${BASH_VERSINFO[0]}" -eq 4 && "${BASH_VERSINFO[1]}" -lt 3 ]]; then
+        # "wait -n" does not exist.
+        return 0
+    fi
+
+    PARALLEL_WAIT_METHOD="wait"
+    waitsForOneJob
+}
+
+unittest::case::no-jobs() {
+    parallel::wait
+}
+
+unittest::case::detects-the-wait-method() {
+    PARALLEL_WAIT_METHOD=
+    startJob true || return 1
+    parallel::wait || return 1
+
+    if [[ "${BASH_VERSINFO[0]}" -lt 4 ]] || [[ "${BASH_VERSINFO[0]}" -eq 4 && "${BASH_VERSINFO[1]}" -lt 3 ]]; then
+        [[ "$PARALLEL_WAIT_METHOD" == sleep ]]
+    else
+        [[ "$PARALLEL_WAIT_METHOD" == wait ]]
+    fi
+}
+
+unittest::case::keeps-the-callers-code-variable() {
+    local code
+
+    code=mine
+    PARALLEL_WAIT_METHOD=
+    startJob true || return 1
+    parallel::wait || return 1
+    [[ "$code" == mine ]]
+}
