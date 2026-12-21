@@ -181,8 +181,8 @@ unittest::case::leaves-a-replaced-trap-alone() {
 unittest::case::works-without-the-caller-loading-assign() {
     local output
 
-    # A new shell that only loads bpm and this library.
+    # A new shell that only loads this library and its dependency.
     # shellcheck disable=SC2016
-    output=$(bash -c '. bpm; . ../libparallel; parallel::run false; parallel::finish codes; echo "$? ${codes[*]}"' 2>&1) || return 1
+    output=$(bash -c '. ./load-library; parallel::run false; parallel::finish codes; echo "$? ${codes[*]}"' 2>&1) || return 1
     [[ "$output" == "1 1" ]]
 }

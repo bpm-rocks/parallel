@@ -1,9 +1,6 @@
 #!/usr/bin/env bash
-
-# bpm is found on PATH at runtime, so ShellCheck can not follow it.
-# shellcheck disable=SC1091
-. bpm
-bpm::include assign
+#
+# Run jobs in parallel. Needs assign; bpm loads it first (see bpm.ini).
 
 # The number of jobs to run at once. Leave blank to auto detect. Only a whole
 # number is used; anything else also means to auto detect.

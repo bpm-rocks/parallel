@@ -23,8 +23,7 @@ unittest::teardown() {
 writeScript() {
     mkfifo "$TEST_DIR/fifo" || return 1
     cat > "$TEST_DIR/script" <<SCRIPT
-. bpm
-. ../libparallel
+. ./load-library
 TEST_DIR='$TEST_DIR'
 . ./helpers-for-scripts
 $1
@@ -96,8 +95,7 @@ unittest::case::sends-sigint-to-every-job() {
     # the script, even with "set -e".
     cat > "$TEST_DIR/script" <<SCRIPT
 set -e
-. bpm
-. ../libparallel
+. ./load-library
 TEST_DIR='$TEST_DIR'
 . ./helpers-for-scripts
 trap 'exit 9' SIGINT

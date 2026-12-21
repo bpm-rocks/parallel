@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# Loads bpm, the library's dependencies and the working copy of the library.
+# Sourced by the scripts that the tests run in a new shell. bpm::include
+# looks for bpm-modules next to this file, so it works wherever those
+# scripts are written.
+
+# bpm and the library are sourced from paths ShellCheck can not follow.
+# shellcheck disable=SC1091
+. bpm
+bpm::include assign
+# shellcheck disable=SC1091
+. ../libparallel

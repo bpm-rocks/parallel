@@ -3,7 +3,9 @@
 # only uses plain assignments: "declare" would make local variables that
 # disappear when unittest::setup returns.
 
-# The library is loaded from a path ShellCheck can not follow.
+# The library is loaded from a path ShellCheck can not follow. Its
+# dependency comes from bpm-modules.
+bpm::include assign || return 1
 # shellcheck disable=SC1091
 . ../libparallel
 

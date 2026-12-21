@@ -67,13 +67,13 @@ unittest::case::works-in-bash-c() {
     local output
 
     # "bash -c" puts "c" in $-, which "set" does not accept.
-    output=$(bash -c '. bpm; . ../libparallel; parallel::run true; parallel::run false; parallel::finish; echo "result $?"' 2>&1) || return 1
+    output=$(bash -c '. ./load-library; parallel::run true; parallel::run false; parallel::finish; echo "result $?"' 2>&1) || return 1
     [[ "$output" == "result 1" ]]
 }
 
 unittest::case::works-in-bash-c-with-errexit() {
     local output
 
-    output=$(bash -ec '. bpm; . ../libparallel; parallel::run true; parallel::finish; echo "result $?"' 2>&1) || return 1
+    output=$(bash -ec '. ./load-library; parallel::run true; parallel::finish; echo "result $?"' 2>&1) || return 1
     [[ "$output" == "result 0" ]]
 }

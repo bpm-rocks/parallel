@@ -3,6 +3,10 @@
 # bpm and the library are sourced from paths ShellCheck can not follow.
 # shellcheck disable=SC1091
 . bpm
+# The library is sourced from this working copy, so load its dependency
+# first. (A project that depends on parallel only needs
+# `bpm::include parallel`.)
+bpm::include assign
 # shellcheck disable=SC1091
 . ../libparallel
 
