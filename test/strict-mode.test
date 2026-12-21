@@ -1,0 +1,193 @@
+#!/usr/bin/env bash
+# Runs the library in new shells that use strict mode: "set -eEu -o
+# pipefail" with an ERR trap, and bpm-rocks/strict's strict::mode. Nothing
+# may set off the trap or stop the script, on any version of Bash.
+#
+# The scripts' code is written in single quotes on purpose: the new shell
+# expands it, not this one.
+# shellcheck disable=SC2016
+
+# bpm is found on PATH at runtime, so ShellCheck can not follow it.
+# shellcheck disable=SC1091
+. bpm
+bpm::include unittest
+
+# Each script sets up its own strict mode, so one mode is enough here.
+unittest::setModes default
+
+unittest::run
+
+unittest::setup() {
+    . ./helpers
+}
+
+unittest::teardown() {
+    cleanUp
+}
+
+# Writes a script that loads the library, turns on strict mode and runs
+# the given code. The ERR trap writes to stderr, so any output there means
+# the trap ran.
+#
+# $1 - How to turn on strict mode: "set" for set -eEu -o pipefail and an
+#      ERR trap, "strict" for strict::mode.
+# $2 - Code to run.
+writeScript() {
+    local mode
+
+    if [[ "$1" == strict ]]; then
+        mode='. ./load-strict
+strict::mode'
+    else
+        mode="set -eEu -o pipefail
+trap 'echo \"ERR trap: \$BASH_COMMAND\" >&2' ERR"
+    fi
+
+    cat > "$TEST_DIR/script" <<SCRIPT
+. ./load-library
+TEST_DIR='$TEST_DIR'
+$mode
+$2
+echo end
+SCRIPT
+}
+
+# Runs the script. Prints its stdout and stderr, then its exit status.
+runScript() {
+    local result
+
+    result=0
+    "$BASH" "$TEST_DIR/script" 2>&1 || result=$?
+    echo "status $result"
+}
+
+# Prints the wait method the library should pick for this version of Bash.
+expectedWaitMethod() {
+    if [[ "${BASH_VERSINFO[0]}" -lt 4 ]] || [[ "${BASH_VERSINFO[0]}" -eq 4 && "${BASH_VERSINFO[1]}" -lt 3 ]]; then
+        echo sleep
+    else
+        echo wait
+    fi
+}
+
+# Checks that the output matches, showing both when they differ.
+#
+# $1 - Actual output.
+# $2 - Expected output.
+assertOutput() {
+    if [[ "$1" != "$2" ]]; then
+        echo "Expected:" >&2
+        echo "$2" >&2
+        echo "Actual:" >&2
+        echo "$1" >&2
+
+        return 1
+    fi
+}
+
+# The code that runs jobs and reports what happened. The "|| failures=$?"
+# is what scripts in strict mode use to read the number of failures.
+RUN_JOBS='PARALLEL_JOBS=1
+parallel::run true
+parallel::run true
+failures=0
+parallel::finish codes || failures=$?
+echo "$PARALLEL_WAIT_METHOD $failures" "${codes[@]}"'
+
+unittest::case::detects-the-wait-method-with-an-err-trap() {
+    local result
+
+    writeScript set "$RUN_JOBS" || return 1
+    result=$(runScript)
+    assertOutput "$result" "$(expectedWaitMethod) 0 0 0
+end
+status 0"
+}
+
+unittest::case::detects-the-wait-method-with-strict-mode() {
+    local result
+
+    writeScript strict "$RUN_JOBS" || return 1
+    result=$(runScript)
+    assertOutput "$result" "$(expectedWaitMethod) 0 0 0
+end
+status 0"
+}
+
+unittest::case::detects-the-wait-method-with-only-errexit() {
+    local result
+
+    writeScript set "set +E; trap - ERR; set -e
+$RUN_JOBS" || return 1
+    result=$(runScript)
+    assertOutput "$result" "$(expectedWaitMethod) 0 0 0
+end
+status 0"
+}
+
+unittest::case::keeps-a-wait-method-set-after-loading() {
+    local result
+
+    writeScript strict "PARALLEL_WAIT_METHOD=sleep
+$RUN_JOBS" || return 1
+    result=$(runScript)
+    assertOutput "$result" "sleep 0 0 0
+end
+status 0"
+}
+
+unittest::case::counts-failed-jobs() {
+    local result
+
+    # The job's own failure runs the ERR trap in the job's subshell, so the
+    # job turns it off first.
+    writeScript set 'failJob() { trap - ERR; return 3; }
+parallel::run true
+parallel::run failJob
+failures=0
+parallel::finish codes || failures=$?
+echo "$failures" "${codes[@]}"' || return 1
+    result=$(runScript)
+    assertOutput "$result" "1 0 3
+end
+status 0"
+}
+
+unittest::case::finishes-without-jobs() {
+    local result
+
+    writeScript strict 'parallel::wait
+parallel::finish codes
+echo "${#codes[@]}"' || return 1
+    result=$(runScript)
+    assertOutput "$result" "0
+end
+status 0"
+}
+
+unittest::case::works-with-unset-variables() {
+    local result
+
+    writeScript strict 'unset PARALLEL_JOBS PARALLEL_WAIT_METHOD PARALLEL_OLD_INT_TRAP
+parallel::run true
+parallel::finish
+echo "$PARALLEL_WAIT_METHOD"' || return 1
+    result=$(runScript)
+    assertOutput "$result" "$(expectedWaitMethod)
+end
+status 0"
+}
+
+unittest::case::max-jobs-when-nothing-is-found() {
+    local result
+
+    # Mocks for both ways of finding the processor count. "grep -c" prints
+    # 0 and fails when nothing matches.
+    writeScript strict 'grep() { echo 0; return 1; }
+sysctl() { return 1; }
+parallel::maxJobs' || return 1
+    result=$(runScript)
+    assertOutput "$result" "1
+end
+status 0"
+}

@@ -41,7 +41,8 @@ Run `bpm install` to add the library with `assign` and `is`. Finally, use it in 
 Requirements
 ============
 
-* Bash 3.2 or newer. `wait -n` (Bash 4.3 and newer) is used when it works; otherwise the library checks the jobs once a second.
+* Bash 3.2 or newer. `wait -n` is used on Bash 4.3 and newer; older versions check the jobs once a second. The version is read from `BASH_VERSINFO`, so nothing is run to find out.
+* Works in scripts that use strict mode (`set -eEu -o pipefail`, `set -u`, an ERR trap, or [strict](https://github.com/bpm-rocks/strict)'s `strict::mode`): the library itself never sets off the trap or stops the script. Jobs inherit these settings, so a failing job still runs the ERR trap in its own subshell.
 * bpm 2.x (`bpm=>=2.0.0 <3.0.0` in `bpm.ini`). bpm 1.x installs parallel 1.x.
 * [assign](https://github.com/bpm-rocks/assign) `^2.0.0`, which needs [is](https://github.com/bpm-rocks/is).
 * `parallel::maxJobs` reads `/proc/cpuinfo` with `grep`, or runs `sysctl -n hw.ncpu`; set `PARALLEL_JOBS` to skip it. Loading the library runs no commands.
@@ -82,7 +83,7 @@ Do not modify this variable yourself.
 `PARALLEL_WAIT_METHOD`
 ----------------------
 
-The method to use when waiting for jobs to finish. `wait -n` is faster but only introduced in Bash 4.3.
+The method to use when waiting for jobs to finish: `wait` uses `wait -n`, which is faster but only exists in Bash 4.3 and newer, and `sleep` checks the jobs once a second. Leave blank to pick from the version of Bash the first time `parallel::wait` runs. Set it yourself after loading the library to choose one.
 
 
 `parallel::curateJobList()`

@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# Loads bpm-rocks/strict for the scripts that strict-mode.test runs in a new
+# shell. bpm::include looks for bpm-modules next to this file, so it works
+# wherever those scripts are written.
+
+bpm::include strict
