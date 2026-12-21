@@ -42,7 +42,7 @@ Don't modify this list. It's tracking the PIDs of every job running in the backg
 `PARALLEL_JOB_STATUS_LIST`
 --------------------------
 
-An array containing the list of status codes returned by the backgrounded jobs. This can be reset with `PARALLEL_JOB_STATUS_LIST=()` and is automatically wiped out with `parallel::finish`.
+An array containing the list of status codes returned by the backgrounded jobs. This can be reset with `parallel::resetStatusCodes` and is automatically wiped out with `parallel::finish`.
 
 
 `PARALLEL_OLD_INT_TRAP`
@@ -111,6 +111,18 @@ Example:
     PARALLEL_JOBS=$(parallel::maxJobs)
 
 Writes the number of jobs to stdout. Returns nothing.
+
+
+`parallel::resetStatusCodes()`
+------------------------------
+
+Clears the list of status codes collected from finished jobs, which is kept in `PARALLEL_JOB_STATUS_LIST`. `parallel::finish` calls this after reading the codes. Call it yourself to start counting failures again without waiting for the running jobs.
+
+Examples
+
+    parallel::resetStatusCodes
+
+Returns nothing.
 
 
 `parallel::run()`
