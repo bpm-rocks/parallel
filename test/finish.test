@@ -66,6 +66,22 @@ unittest::case::assigns-the-status-codes() {
     [[ "${codes[*]}" == "0 1 3" ]]
 }
 
+# Bash 3.2 joined the codes into one element when IFS had no space.
+unittest::case::assigns-codes-when-ifs-has-no-space() {
+    local codes IFS result
+
+    IFS=$'\n\t'
+    PARALLEL_JOBS=1
+    startJob true || return 1
+    startJob false || return 1
+    startJob sh -c 'exit 3' || return 1
+    result=0
+    parallel::finish codes || result=$?
+    [[ "$result" -eq 2 ]] || return 1
+    [[ "${#codes[@]}" -eq 3 ]] || return 1
+    [[ "${codes[0]}" == 0 && "${codes[1]}" == 1 && "${codes[2]}" == 3 ]]
+}
+
 unittest::case::assigns-an-empty-array() {
     local codes
 
